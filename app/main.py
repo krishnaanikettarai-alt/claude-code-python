@@ -1,5 +1,6 @@
 
 import argparse
+import json
 import os
 import sys
 
@@ -22,9 +23,7 @@ def main():
     args = parser.parse_args()
 
     if not API_KEY:
-        raise RuntimeError(
-            "OPENROUTER_API_KEY is not set."
-        )
+        raise RuntimeError("OPENROUTER_API_KEY is not set.")
 
     client = OpenAI(
         api_key=API_KEY,
@@ -60,12 +59,26 @@ def main():
     if not chat.choices:
         raise RuntimeError("no choices in response")
 
-    print(
-        "Logs from your program will appear here!",
-        file=sys.stderr
-    )
+    message = chat.choices[0].message
 
-    print(chat.choices[0].message.content)
+    # Check whether the LLM requested a tool
+    if message.tool_calls:
+        tool_call = message.tool_calls[0]
+
+        function_name = tool_call.function.name
+        arguments = json.loads(tool_call.function.arguments)
+
+        if function_name == "Read":
+            file_path = arguments["file_path"]
+
+            with open(file_path, "r", encoding="utf-8") as file:
+                content = file.read()
+
+            print(content)
+
+    else:
+        # No tool call: print the LLM's text response
+        print(message.content)
 
 
 if __name__ == "__main__":
