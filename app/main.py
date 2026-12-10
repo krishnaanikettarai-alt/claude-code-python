@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import subprocess
 
 from openai import OpenAI
 
@@ -16,6 +17,27 @@ def write_file(file_path, content):
         file.write(content)
 
     return f"Successfully wrote to {file_path}"
+
+
+def run_bash(command):
+    try:
+        result = subprocess.run(
+            command,
+            shell=True,
+            capture_output=True,
+            text=True,
+            cwd=os.getcwd()
+        )
+
+        output = result.stdout + result.stderr
+
+        if result.returncode != 0:
+            return output or f"Command failed with exit code {result.returncode}"
+
+        return output
+
+    except Exception as error:
+        return f"Error executing command: {error}"
 
 
 TOOLS = [
@@ -56,6 +78,23 @@ TOOLS = [
                 }
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Bash",
+            "description": "Execute a shell command",
+            "parameters": {
+                "type": "object",
+                "required": ["command"],
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "The command to execute"
+                    }
+                }
+            }
+        }
     }
 ]
 
@@ -91,17 +130,14 @@ def main():
 
         message = chat.choices[0].message
 
-        # If the model has no more tool calls, print its final response.
         if not message.tool_calls:
             print(message.content or "")
             break
 
-        # Add the assistant's tool calls to conversation history.
         messages.append(
             message.model_dump(exclude_none=True)
         )
 
-        # Execute each requested tool.
         for tool_call in message.tool_calls:
             function_name = tool_call.function.name
             arguments = json.loads(tool_call.function.arguments)
@@ -115,10 +151,12 @@ def main():
                     arguments["content"]
                 )
 
+            elif function_name == "Bash":
+                result = run_bash(arguments["command"])
+
             else:
                 result = f"Unknown tool: {function_name}"
 
-            # Send the tool result back to the model.
             messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
