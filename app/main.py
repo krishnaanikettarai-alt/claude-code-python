@@ -70,7 +70,10 @@ def main():
         base_url=os.environ.get("OPENROUTER_BASE_URL")
     )
 
-    model = os.environ.get("OPENROUTER_MODEL")
+    model = os.environ.get(
+        "OPENROUTER_MODEL",
+        "anthropic/claude-haiku-4.5"
+    )
 
     messages = [
         {
@@ -88,14 +91,17 @@ def main():
 
         message = chat.choices[0].message
 
+        # If the model has no more tool calls, print its final response.
         if not message.tool_calls:
             print(message.content or "")
             break
 
+        # Add the assistant's tool calls to conversation history.
         messages.append(
             message.model_dump(exclude_none=True)
         )
 
+        # Execute each requested tool.
         for tool_call in message.tool_calls:
             function_name = tool_call.function.name
             arguments = json.loads(tool_call.function.arguments)
@@ -112,6 +118,7 @@ def main():
             else:
                 result = f"Unknown tool: {function_name}"
 
+            # Send the tool result back to the model.
             messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
