@@ -2,7 +2,6 @@
 import argparse
 import json
 import os
-import sys
 
 from openai import OpenAI
 
@@ -15,6 +14,34 @@ MODEL = os.getenv(
     "OPENROUTER_MODEL",
     default="anthropic/claude-haiku-4.5"
 )
+
+
+# Read tool implementation
+def read_file(file_path):
+    with open(file_path, "r", encoding="utf-8") as file:
+        return file.read()
+
+
+# Tool specification
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "Read",
+            "description": "Read and return the contents of a file",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "The path to the file to read"
+                    }
+                },
+                "required": ["file_path"]
+            }
+        }
+    }
+]
 
 
 def main():
@@ -30,55 +57,49 @@ def main():
         base_url=BASE_URL
     )
 
-    chat = client.chat.completions.create(
-        model=MODEL,
-        messages=[
-            {"role": "user", "content": args.p}
-        ],
-        tools=[
-            {
-                "type": "function",
-                "function": {
-                    "name": "Read",
-                    "description": "Read and return the contents of a file",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "file_path": {
-                                "type": "string",
-                                "description": "The path to the file to read"
-                            }
-                        },
-                        "required": ["file_path"]
-                    }
-                }
-            }
-        ]
-    )
+    messages = [
+        {"role": "user", "content": args.p}
+    ]
 
-    if not chat.choices:
-        raise RuntimeError("no choices in response")
+    # Agent loop
+    while True:
+        chat = client.chat.completions.create(
+            model=MODEL,
+            messages=messages,
+            tools=TOOLS
+        )
 
-    message = chat.choices[0].message
+        if not chat.choices:
+            raise RuntimeError("No choices in response")
 
-    # Check whether the LLM requested a tool
-    if message.tool_calls:
-        tool_call = message.tool_calls[0]
+        message = chat.choices[0].message
 
-        function_name = tool_call.function.name
-        arguments = json.loads(tool_call.function.arguments)
+        # If the model does not request a tool, return its response
+        if not message.tool_calls:
+            print(message.content or "")
+            break
 
-        if function_name == "Read":
-            file_path = arguments["file_path"]
+        # Add the assistant's tool-call message to conversation history
+        messages.append(
+            message.model_dump(exclude_none=True)
+        )
 
-            with open(file_path, "r", encoding="utf-8") as file:
-                content = file.read()
+        # Execute requested tools
+        for tool_call in message.tool_calls:
+            function_name = tool_call.function.name
+            arguments = json.loads(tool_call.function.arguments)
 
-            print(content)
+            if function_name == "Read":
+                result = read_file(arguments["file_path"])
+            else:
+                result = f"Unknown tool: {function_name}"
 
-    else:
-        # No tool call: print the LLM's text response
-        print(message.content)
+            # Send tool execution result back to the LLM
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "content": result
+            })
 
 
 if __name__ == "__main__":
