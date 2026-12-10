@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import subprocess
+from pathlib import Path
 
 from openai import OpenAI
 
@@ -38,6 +39,56 @@ def run_bash(command):
 
     except Exception as error:
         return f"Error executing command: {error}"
+
+
+def load_skills():
+    skills_dir = Path(".claude/skills")
+    skills = []
+
+    if not skills_dir.exists():
+        return skills
+
+    for skill_file in skills_dir.glob("*/SKILL.md"):
+        content = skill_file.read_text(encoding="utf-8")
+
+        if not content.startswith("---"):
+            continue
+
+        parts = content.split("---", 2)
+
+        if len(parts) < 3:
+            continue
+
+        metadata = parts[1]
+        name = skill_file.parent.name
+        description = ""
+
+        for line in metadata.splitlines():
+            if line.strip().startswith("name:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.strip().startswith("description:"):
+                description = line.split(":", 1)[1].strip()
+
+        skills.append({
+            "name": name,
+            "description": description,
+            "body": parts[2].strip()
+        })
+
+    return skills
+
+
+def resolve_slash_command(prompt, skills):
+    if not prompt.startswith("/"):
+        return None, prompt
+
+    command = prompt[1:].split()[0] if prompt[1:].split() else ""
+
+    for skill in skills:
+        if skill["name"] == command:
+            return skill, skill["body"]
+
+    return None, prompt
 
 
 TOOLS = [
@@ -114,10 +165,31 @@ def main():
         "anthropic/claude-haiku-4.5"
     )
 
+    # Discover skill names and descriptions.
+    skills = load_skills()
+
+    # Resolve a slash command, if one was provided.
+    invoked_skill, user_prompt = resolve_slash_command(
+        args.p,
+        skills
+    )
+
+    # Build the system message containing skill descriptions only.
+    system_content = "You have access to the following skills:\n\n"
+
+    for skill in skills:
+        system_content += (
+            f"- {skill['name']}: {skill['description']}\n"
+        )
+
     messages = [
         {
+            "role": "system",
+            "content": system_content.strip()
+        },
+        {
             "role": "user",
-            "content": args.p
+            "content": user_prompt
         }
     ]
 
